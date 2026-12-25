@@ -59,9 +59,9 @@ You can open the reviewer right now — **no Node server, no npm install, no bui
 - Open `reviewer-app/index.html` in VS Code and click **Go Live** (if Live Server is installed).
 
 Inside the web app you get:
-- **Curriculum**: All 8 modules with Dual-Language Split Code Bench (`Java | Split | C++`), pitfalls, and expandable exercise solutions.
+- **Curriculum (8 modules):** Dual-language Split Code Bench (`Java | Split | C++`), pitfalls, inline **3-question Quick Checks**, and expandable exercise solutions.
 - **Java vs C++ Diff**: 16-row side-by-side comparison matrix.
-- **Quiz Lab**: 40 exam-style questions (per-module or 20-question random mock exam) with instant rationale feedback and retry-missed mode.
+- **Quiz Lab**: **80 exam-style questions** (10 per module with Concept, Trace Output & Spot-the-Bug types), **Timed Exam Simulator** (15 / 25 / 40 Qs with countdown timer, flag-for-review, and per-module breakdown), and **24 fill-in-the-blank syntax drills**.
 - **Flashcards**: 40 active-recall flip cards (`Space` to flip, `←`/`→` to navigate, mastery tracking).
 - **VS Code Setup**: OS-tabbed setup guide with copyable commands and a persisted readiness checklist.
 - **Cheat Sheet**: Printable Big-O, Collections/STL, OOP, and I/O quick reference (`Ctrl+P` / Print button).

@@ -6,9 +6,11 @@
         modules: [],
         comparisons: [],
         quizzes: [],
+        codeDrills: [],
         flashcards: [],
         setupGuide: { platforms: { windows: [], macos: [], linux: [] }, shortcuts: [], checklist: [], troubleshooting: [] }
     };
+    if (!DATA.codeDrills) DATA.codeDrills = [];
 
     var DEFAULT_STATE = {
         view: "curriculum",
@@ -16,9 +18,19 @@
         completedModules: [],
         codeViewMode: "split",
         diffFilter: "All",
+        quizMode: "practice",
         quizFilter: "all",
+        quizLangFilter: "all",
+        quizDiffFilter: "all",
+        quizKindFilter: "all",
         quizMissedIds: [],
         quizLastScore: null,
+        quizStatsByModule: {},
+        quizHistory: [],
+        inlineAnswers: {},
+        drillFilter: "all",
+        drillLangFilter: "all",
+        solvedDrills: [],
         cardFilter: "all",
         cardStatus: {},
         setupOs: "windows",
@@ -27,13 +39,48 @@
 
     var state = loadState();
 
-    // Transient session state (not persisted)
+    // Transient session states
     var quizSession = {
         questions: [],
         index: 0,
         answers: {},
         finished: false,
-        label: "Full bank"
+        label: "All 80 questions"
+    };
+
+    var examConfig = {
+        preset: "quick",
+        scope: "all",
+        lang: "all"
+    };
+
+    var EXAM_PRESETS = {
+        quick: { count: 15, seconds: 12 * 60, label: "Quick Exam", meta: "15 Qs · 12 min" },
+        midterm: { count: 25, seconds: 20 * 60, label: "Midterm Sim", meta: "25 Qs · 20 min" },
+        final: { count: 40, seconds: 35 * 60, label: "Full Final Sim", meta: "40 Qs · 35 min" }
+    };
+
+    var examSession = {
+        active: false,
+        finished: false,
+        questions: [],
+        index: 0,
+        answers: {},
+        flagged: {},
+        secondsLeft: 0,
+        durationSeconds: 0,
+        label: ""
+    };
+    var examTimerId = null;
+
+    var drillSession = {
+        drills: [],
+        index: 0,
+        inputVal: "",
+        checked: false,
+        isCorrect: false,
+        revealed: false,
+        showHint: false
     };
 
     var deckSession = {
@@ -62,6 +109,53 @@
         } catch (err) {
             // Ignore quota / privacy mode errors
         }
+    }
+
+    function stopExamTimer() {
+        if (examTimerId !== null) {
+            window.clearInterval(examTimerId);
+            examTimerId = null;
+        }
+    }
+
+    function formatTime(sec) {
+        var s = Math.max(0, Math.floor(sec));
+        var m = Math.floor(s / 60);
+        var r = s % 60;
+        return (m < 10 ? "0" : "") + m + ":" + (r < 10 ? "0" : "") + r;
+    }
+
+    function normalizeDrillAnswer(str) {
+        return String(str || "").trim().replace(/\s+/g, " ");
+    }
+
+    function recordQuizAnswer(q, isCorrect) {
+        if (!state.quizStatsByModule) state.quizStatsByModule = {};
+        var cur = state.quizStatsByModule[q.moduleId] || { answered: 0, correct: 0 };
+        cur.answered += 1;
+        if (isCorrect) cur.correct += 1;
+        state.quizStatsByModule[q.moduleId] = cur;
+
+        var mIdx = state.quizMissedIds.indexOf(q.id);
+        if (isCorrect) {
+            if (mIdx !== -1) state.quizMissedIds.splice(mIdx, 1);
+        } else {
+            if (mIdx === -1) state.quizMissedIds.push(q.id);
+        }
+    }
+
+    function pushQuizHistory(label, mode, correct, total) {
+        var score = total > 0 ? Math.round((correct / total) * 100) : 0;
+        state.quizLastScore = score;
+        if (!Array.isArray(state.quizHistory)) state.quizHistory = [];
+        var now = new Date();
+        var stamp = now.getFullYear() + "-" +
+            String(now.getMonth() + 1).padStart(2, "0") + "-" +
+            String(now.getDate()).padStart(2, "0") + " " +
+            String(now.getHours()).padStart(2, "0") + ":" +
+            String(now.getMinutes()).padStart(2, "0");
+        state.quizHistory.unshift({ date: stamp, label: label, mode: mode, score: score, correct: correct, total: total });
+        if (state.quizHistory.length > 10) state.quizHistory.length = 10;
     }
 
     // --- Safe HTML & Deterministic Single-Pass Syntax Highlighter ---
@@ -99,7 +193,8 @@
         "Set", "HashSet", "Queue", "Deque", "ArrayDeque", "PriorityQueue", "Path", "Files",
         "IOException", "Exception", "RuntimeException", "IllegalArgumentException",
         "AutoCloseable", "Shape", "Circle", "Rectangle", "BankAccount", "StudentTag",
-        "Employee", "HourlyEmployee", "Notifier", "LinkedList", "BST", "Node",
+        "Employee", "HourlyEmployee", "Notifier", "LinkedList", "BST", "Node", "Animal",
+        "Dog", "Base", "Sub", "Buffer", "Tracer", "Student",
         "std", "string", "vector", "array", "unordered_map", "unordered_set", "map",
         "deque", "queue", "stack", "priority_queue", "unique_ptr", "shared_ptr",
         "pair", "size_t", "ifstream", "ofstream", "istringstream", "runtime_error",
@@ -109,7 +204,6 @@
     function highlightCode(rawCode, lang) {
         var escaped = escapeHtml(rawCode);
         var kwSet = lang === "cpp" ? CPP_KEYWORDS : JAVA_KEYWORDS;
-        // Single-pass tokenizer over already HTML-escaped text so attributes never corrupt
         var tokenRe = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|&quot;(?:\\.|[^&]|&(?!quot;))*&quot;|&#39;(?:\\.|[^&]|&(?!#39;))*&#39;|^\s*#\w+|@\w+|\b\d+(?:\.\d+)?[fFlL]?\b|\b[A-Za-z_]\w*\b)/gm;
 
         return escaped.replace(tokenRe, function (match) {
@@ -136,6 +230,12 @@
             }
             return match;
         });
+    }
+
+    function kindLabel(kind) {
+        if (kind === "output") return "Trace Output";
+        if (kind === "bug") return "Spot the Bug";
+        return "Concept";
     }
 
     // --- Utilities ---
@@ -190,6 +290,12 @@
         return copy;
     }
 
+    function matchesLangFilter(qLang, filter) {
+        if (filter === "all") return true;
+        if (filter === "Both") return qLang === "Both" || qLang === "DSA";
+        return qLang === filter;
+    }
+
     // --- Sidebar & Progress ---
     function updateSidebar() {
         var totalMod = DATA.modules.length || 1;
@@ -212,6 +318,10 @@
 
         document.querySelectorAll(".nav-btn").forEach(function (btn) {
             btn.classList.toggle("active", btn.dataset.view === state.view);
+            if (btn.dataset.view === "quiz") {
+                var badge = btn.querySelector(".nav-badge");
+                if (badge) badge.textContent = DATA.quizzes.length + " Qs";
+            }
         });
 
         var list = document.getElementById("module-nav-list");
@@ -275,7 +385,7 @@
         return html;
     }
 
-    // --- View Renderers ---
+    // --- Curriculum View ---
     function renderCurriculum() {
         var mod = getModuleById(state.activeModuleId);
         if (!mod) return "";
@@ -283,6 +393,8 @@
         var prevMod = idx > 0 ? DATA.modules[idx - 1] : null;
         var nextMod = idx < DATA.modules.length - 1 ? DATA.modules[idx + 1] : null;
         var isDone = state.completedModules.indexOf(mod.id) !== -1;
+        var modQuestions = DATA.quizzes.filter(function (q) { return q.moduleId === mod.id; });
+        var quickQs = modQuestions.slice(0, 3);
 
         var html = '<header class="view-header">' +
             '<h1>Module ' + mod.number + ': ' + escapeHtml(mod.title) + '</h1>' +
@@ -291,6 +403,7 @@
             '<span class="meta-chip">' + escapeHtml(mod.estimatedTime) + '</span>' +
             '<span class="meta-chip java">' + escapeHtml(mod.javaFile) + '</span>' +
             '<span class="meta-chip cpp">' + escapeHtml(mod.cppFile) + '</span>' +
+            '<button type="button" class="btn" data-quiz-mod="' + mod.id + '">Quiz this module (' + modQuestions.length + ' Qs)</button>' +
             '<button type="button" id="toggle-complete-btn" class="btn ' + (isDone ? "btn-done" : "btn-primary") + '">' +
             (isDone ? "Completed" : "Mark module complete") + '</button>' +
             '</div></header>';
@@ -325,6 +438,49 @@
                         '<td>' + escapeHtml(row.note) + '</td></tr>';
                 }).join("") +
                 '</tbody></table></div>';
+        }
+
+        // Inline Module Quick Check (3 questions)
+        if (quickQs.length) {
+            html += '<section class="sheet">' +
+                '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px;">' +
+                '<h2 style="margin:0;">Module Quick Check (3 questions)</h2>' +
+                '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+                '<button type="button" class="btn btn-small" id="reset-inline-btn" data-mod="' + mod.id + '">Reset checks</button>' +
+                '<button type="button" class="btn btn-small btn-primary" data-quiz-mod="' + mod.id + '">Open full ' + modQuestions.length + '-question quiz</button>' +
+                '</div></div>' +
+                '<p style="color:var(--muted);font-size:13.5px;">Verify your understanding before moving to the next module.</p>';
+
+            quickQs.forEach(function (q, qi) {
+                var chosen = state.inlineAnswers ? state.inlineAnswers[q.id] : undefined;
+                var answered = typeof chosen === "number";
+                var langCls = q.language === "Java" ? "java" : (q.language === "C++" ? "cpp" : "");
+                html += '<div class="quick-check-item">' +
+                    '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">' +
+                    '<span class="meta-chip">Check ' + (qi + 1) + '</span>' +
+                    '<span class="meta-chip ' + langCls + '">' + escapeHtml(q.language) + '</span>' +
+                    '<span class="kind-badge">' + escapeHtml(kindLabel(q.kind)) + '</span>' +
+                    '</div>' +
+                    '<div class="quick-check-q">' + escapeHtml(q.question) + '</div>' +
+                    (q.code ? '<div class="cmd-box" style="margin-bottom:10px;"><pre><code>' + highlightCode(q.code, q.language === "C++" ? "cpp" : "java") + '</code></pre></div>' : '') +
+                    '<div class="quick-check-opts">' +
+                    q.options.map(function (opt, oi) {
+                        var cls = "quiz-opt";
+                        if (answered) {
+                            if (oi === q.correctIndex) cls += " correct";
+                            else if (oi === chosen) cls += " wrong";
+                        }
+                        return '<button type="button" class="' + cls + '" data-inline-qid="' + q.id + '" data-inline-opt="' + oi + '"' + (answered ? " disabled" : "") + '>' +
+                            '<span class="opt-key">' + String.fromCharCode(65 + oi) + '.</span>' +
+                            '<span>' + escapeHtml(opt) + '</span></button>';
+                    }).join("") +
+                    '</div>' +
+                    (answered ? '<div class="quiz-feedback ' + (chosen === q.correctIndex ? "correct" : "wrong") + '" style="margin-top:10px;padding:9px 12px;font-size:13px;">' +
+                        '<strong>' + (chosen === q.correctIndex ? "Correct." : "Answer: " + String.fromCharCode(65 + q.correctIndex) + ".") + '</strong> ' +
+                        escapeHtml(q.explanation) + '</div>' : '') +
+                    '</div>';
+            });
+            html += '</section>';
         }
 
         html += '<section class="sheet"><h2>Practice exercises</h2>' +
@@ -392,28 +548,31 @@
         return html;
     }
 
-    function startQuiz(filterKey) {
-        state.quizFilter = filterKey;
-        var pool = [];
-        var label = "";
+    // --- Quiz Lab Helpers ---
+    function startPracticeQuiz(doShuffle) {
+        var filterKey = state.quizFilter || "all";
+        var langFilter = state.quizLangFilter || "all";
+        var diffFilter = state.quizDiffFilter || "all";
+        var kindFilter = state.quizKindFilter || "all";
 
-        if (filterKey === "all") {
-            pool = DATA.quizzes.slice();
-            label = "All 40 questions";
-        } else if (filterKey === "mock20") {
-            pool = shuffle(DATA.quizzes).slice(0, 20);
-            label = "Mock exam (20 random)";
-        } else if (filterKey === "missed") {
-            pool = DATA.quizzes.filter(function (q) { return state.quizMissedIds.indexOf(q.id) !== -1; });
-            label = "Retry missed questions";
-        } else {
-            var m = getModuleById(filterKey);
-            pool = DATA.quizzes.filter(function (q) { return q.moduleId === filterKey; });
-            label = "Module " + m.number + ": " + m.title;
-        }
+        var pool = DATA.quizzes.filter(function (q) {
+            if (filterKey === "missed") {
+                if (state.quizMissedIds.indexOf(q.id) === -1) return false;
+            } else if (filterKey !== "all" && q.moduleId !== filterKey) {
+                return false;
+            }
+            if (!matchesLangFilter(q.language, langFilter)) return false;
+            if (diffFilter !== "all" && q.difficulty !== diffFilter) return false;
+            if (kindFilter !== "all" && q.kind !== kindFilter) return false;
+            return true;
+        });
+
+        var label = filterKey === "all" ? "All questions"
+            : filterKey === "missed" ? "Missed questions"
+            : ("Module " + getModuleById(filterKey).number + ": " + getModuleById(filterKey).title);
 
         quizSession = {
-            questions: pool,
+            questions: doShuffle ? shuffle(pool) : pool,
             index: 0,
             answers: {},
             finished: false,
@@ -422,32 +581,186 @@
         saveState();
     }
 
-    function renderQuizLab() {
-        if (!quizSession.questions.length && state.quizFilter !== "missed") {
-            startQuiz(state.quizFilter || "all");
+    function startTimedExam() {
+        stopExamTimer();
+        var preset = EXAM_PRESETS[examConfig.preset] || EXAM_PRESETS.quick;
+        var pool = DATA.quizzes.filter(function (q) {
+            if (examConfig.scope !== "all" && q.moduleId !== examConfig.scope) return false;
+            if (!matchesLangFilter(q.language, examConfig.lang)) return false;
+            return true;
+        });
+        var selected = shuffle(pool).slice(0, Math.min(preset.count, pool.length));
+        if (!selected.length) {
+            showToast("No questions match that exam scope");
+            return;
         }
+        var duration = Math.max(60, Math.round((selected.length / preset.count) * preset.seconds));
+        examSession = {
+            active: true,
+            finished: false,
+            questions: selected,
+            index: 0,
+            answers: {},
+            flagged: {},
+            secondsLeft: duration,
+            durationSeconds: duration,
+            label: preset.label + " (" + selected.length + " Qs)"
+        };
+        examTimerId = window.setInterval(function () {
+            if (!examSession.active || examSession.finished) {
+                stopExamTimer();
+                return;
+            }
+            examSession.secondsLeft -= 1;
+            var tEl = document.getElementById("exam-timer-display");
+            if (tEl) {
+                tEl.textContent = formatTime(examSession.secondsLeft);
+                tEl.classList.toggle("urgent", examSession.secondsLeft <= 120);
+            }
+            if (examSession.secondsLeft <= 0) {
+                submitExam(true);
+            }
+        }, 1000);
+        render();
+    }
+
+    function submitExam(autoSubmitted) {
+        stopExamTimer();
+        examSession.finished = true;
+        examSession.active = false;
+        var correct = 0;
+        examSession.questions.forEach(function (q) {
+            var ok = examSession.answers[q.id] === q.correctIndex;
+            if (ok) correct++;
+            recordQuizAnswer(q, ok);
+        });
+        pushQuizHistory(examSession.label, "Exam", correct, examSession.questions.length);
+        saveState();
+        showToast(autoSubmitted ? "Time's up — exam submitted!" : "Exam submitted");
+        render();
+    }
+
+    function buildDrillDeck(doShuffle) {
+        var df = state.drillFilter || "all";
+        var dl = state.drillLangFilter || "all";
+        var pool = DATA.codeDrills.filter(function (d) {
+            if (df === "unsolved" && state.solvedDrills.indexOf(d.id) !== -1) return false;
+            else if (df !== "all" && df !== "unsolved" && d.moduleId !== df) return false;
+            if (dl !== "all" && d.language !== dl && d.language !== "Both") return false;
+            return true;
+        });
+        drillSession = {
+            drills: doShuffle ? shuffle(pool) : pool,
+            index: 0,
+            inputVal: "",
+            checked: false,
+            isCorrect: false,
+            revealed: false,
+            showHint: false
+        };
+        saveState();
+    }
+
+    function renderAnalyticsStrip() {
+        var solvedCount = state.solvedDrills.length;
+        var totalDrills = DATA.codeDrills.length;
+        var history = state.quizHistory || [];
+
+        var html = '<div class="analytics-strip">' +
+            '<div class="stat-card"><div class="stat-label">Question Bank</div><div class="stat-value">' + DATA.quizzes.length + '</div></div>' +
+            '<div class="stat-card"><div class="stat-label">Missed Queue</div><div class="stat-value">' + state.quizMissedIds.length + '</div></div>' +
+            '<div class="stat-card"><div class="stat-label">Syntax Drills</div><div class="stat-value">' + solvedCount + '/' + totalDrills + '</div></div>' +
+            '<div class="stat-card"><div class="stat-label">Last Score</div><div class="stat-value">' + (state.quizLastScore !== null ? state.quizLastScore + "%" : "—") + '</div></div>' +
+            '</div>';
+
+        var hasStats = state.quizStatsByModule && Object.keys(state.quizStatsByModule).length > 0;
+        if (hasStats || history.length) {
+            html += '<details class="disclosure" style="margin-bottom:16px;"><summary>View mastery breakdown &amp; recent attempts (' + history.length + ')</summary>' +
+                '<div class="disclosure-body">';
+            if (hasStats) {
+                html += '<div class="mastery-grid">' + DATA.modules.map(function (m) {
+                    var st = state.quizStatsByModule[m.id] || { answered: 0, correct: 0 };
+                    var pct = st.answered > 0 ? Math.round((st.correct / st.answered) * 100) : 0;
+                    return '<div class="mastery-item">' +
+                        '<div class="mastery-row"><span>M' + m.number + ': ' + escapeHtml(m.title.split(":")[0]) + '</span>' +
+                        '<span>' + (st.answered > 0 ? pct + "% (" + st.correct + "/" + st.answered + ")" : "—") + '</span></div>' +
+                        '<div class="progress-track"><div class="progress-fill" style="width:' + pct + '%"></div></div></div>';
+                }).join("") + '</div>';
+            }
+            if (history.length) {
+                html += '<div class="table-wrap" style="margin-top:14px;margin-bottom:0;"><table><thead><tr>' +
+                    '<th>When</th><th>Mode</th><th>Set</th><th>Score</th></tr></thead><tbody>' +
+                    history.slice(0, 6).map(function (h) {
+                        return '<tr><td class="mono-cell">' + escapeHtml(h.date) + '</td>' +
+                            '<td>' + escapeHtml(h.mode) + '</td>' +
+                            '<td>' + escapeHtml(h.label) + '</td>' +
+                            '<td class="mono-cell"><strong>' + h.score + '%</strong> (' + h.correct + '/' + h.total + ')</td></tr>';
+                    }).join("") + '</tbody></table></div>';
+            }
+            html += '</div></details>';
+        }
+        return html;
+    }
+
+    function renderQuizLab() {
+        var mode = state.quizMode || "practice";
 
         var html = '<header class="view-header">' +
             '<h1>Quiz Lab</h1>' +
-            '<p class="view-subtitle">Test yourself on Java, C++, comparisons, and DSA with instant explanations. Missed questions are saved so you can retry them.</p>' +
+            '<p class="view-subtitle">Practice with 80 curated questions (concept, trace-output, and spot-the-bug), a timed Exam Simulator, and 24 fill-in-the-blank syntax drills.</p>' +
             '</header>';
 
+        html += renderAnalyticsStrip();
+
         html += '<div class="toolbar">' +
-            '<label for="quiz-select" class="sr-only">Choose quiz set</label>' +
-            '<select id="quiz-select">' +
-            '<option value="all"' + (state.quizFilter === "all" ? " selected" : "") + '>All 40 questions</option>' +
-            '<option value="mock20"' + (state.quizFilter === "mock20" ? " selected" : "") + '>Mock exam (20 random)</option>' +
-            '<option value="missed"' + (state.quizFilter === "missed" ? " selected" : "") + '>Missed questions (' + state.quizMissedIds.length + ')</option>' +
+            '<div class="segmented" role="group" aria-label="Quiz Lab mode">' +
+            '<button type="button" data-qmode="practice" class="' + (mode === "practice" ? "active" : "") + '">Practice Mode (80)</button>' +
+            '<button type="button" data-qmode="exam" class="' + (mode === "exam" ? "active" : "") + '">Timed Exam Simulator</button>' +
+            '<button type="button" data-qmode="drills" class="' + (mode === "drills" ? "active" : "") + '">Syntax Drills (24)</button>' +
+            '</div></div>';
+
+        if (mode === "exam") return html + renderExamSimulator();
+        if (mode === "drills") return html + renderSyntaxDrills();
+        return html + renderPracticeQuiz();
+    }
+
+    function renderPracticeQuiz() {
+        if (!quizSession.questions.length && state.quizFilter !== "missed") {
+            startPracticeQuiz(false);
+        }
+
+        var html = '<div class="toolbar">' +
+            '<select id="quiz-select" aria-label="Filter by module">' +
+            '<option value="all"' + (state.quizFilter === "all" ? " selected" : "") + '>All 8 modules (80 Qs)</option>' +
+            '<option value="missed"' + (state.quizFilter === "missed" ? " selected" : "") + '>Missed queue (' + state.quizMissedIds.length + ')</option>' +
             DATA.modules.map(function (m) {
                 return '<option value="' + m.id + '"' + (state.quizFilter === m.id ? " selected" : "") + '>Module ' + m.number + ': ' + escapeHtml(m.title) + '</option>';
             }).join("") +
             '</select>' +
-            '<button type="button" id="quiz-restart-btn" class="btn">Restart quiz</button>' +
+            '<select id="quiz-lang-select" aria-label="Filter by language">' +
+            '<option value="all"' + (state.quizLangFilter === "all" ? " selected" : "") + '>All languages</option>' +
+            '<option value="Java"' + (state.quizLangFilter === "Java" ? " selected" : "") + '>Java</option>' +
+            '<option value="C++"' + (state.quizLangFilter === "C++" ? " selected" : "") + '>C++</option>' +
+            '<option value="Both"' + (state.quizLangFilter === "Both" ? " selected" : "") + '>Both / DSA</option>' +
+            '</select>' +
+            '<select id="quiz-diff-select" aria-label="Filter by difficulty">' +
+            '<option value="all"' + (state.quizDiffFilter === "all" ? " selected" : "") + '>All difficulties</option>' +
+            '<option value="Easy"' + (state.quizDiffFilter === "Easy" ? " selected" : "") + '>Easy</option>' +
+            '<option value="Medium"' + (state.quizDiffFilter === "Medium" ? " selected" : "") + '>Medium</option>' +
+            '<option value="Hard"' + (state.quizDiffFilter === "Hard" ? " selected" : "") + '>Hard</option>' +
+            '</select>' +
+            '<select id="quiz-kind-select" aria-label="Filter by question type">' +
+            '<option value="all"' + (state.quizKindFilter === "all" ? " selected" : "") + '>All types</option>' +
+            '<option value="concept"' + (state.quizKindFilter === "concept" ? " selected" : "") + '>Concept</option>' +
+            '<option value="output"' + (state.quizKindFilter === "output" ? " selected" : "") + '>Trace Output</option>' +
+            '<option value="bug"' + (state.quizKindFilter === "bug" ? " selected" : "") + '>Spot the Bug</option>' +
+            '</select>' +
+            '<button type="button" id="quiz-shuffle-btn" class="btn">Shuffle</button>' +
             '</div>';
 
         if (!quizSession.questions.length) {
-            html += '<section class="quiz-panel"><p>No missed questions right now. Choose another quiz set above to keep practicing.</p></section>';
-            return html;
+            return html + '<section class="quiz-panel"><p>No questions match those filters right now. Try switching back to All languages, difficulties, or modules.</p>' +
+                '<button type="button" id="quiz-clear-filters-btn" class="btn">Reset filters</button></section>';
         }
 
         if (quizSession.finished) {
@@ -461,9 +774,10 @@
             html += '<section class="quiz-panel"><div class="score-summary">' +
                 '<div class="meta-chip">' + escapeHtml(quizSession.label) + '</div>' +
                 '<div class="score-big">' + pct + '%</div>' +
-                '<p>' + correctCount + ' of ' + quizSession.questions.length + ' correct</p>' +
+                '<span class="pass-badge ' + (pct >= 75 ? "pass" : "review") + '">' + (pct >= 75 ? "Passing score" : "Keep reviewing") + '</span>' +
+                '<p style="margin-top:8px;">' + correctCount + ' of ' + quizSession.questions.length + ' correct</p>' +
                 '<div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:16px;">' +
-                '<button type="button" id="quiz-restart-btn2" class="btn btn-primary">Try again</button>' +
+                '<button type="button" id="quiz-restart-btn2" class="btn btn-primary">Restart set</button>' +
                 (missed.length ? '<button type="button" id="quiz-retry-missed-btn" class="btn">Retry ' + missed.length + ' missed</button>' : '') +
                 '</div></div></section>';
 
@@ -479,23 +793,37 @@
             return html;
         }
 
+        // Question navigator strip
+        html += '<div class="quiz-nav-dots" role="navigation" aria-label="Jump to question">' +
+            quizSession.questions.map(function (item, idx) {
+                var a = quizSession.answers[item.id];
+                var cls = "q-dot";
+                if (idx === quizSession.index) cls += " current";
+                else if (typeof a === "number") cls += (a === item.correctIndex ? " correct" : " wrong");
+                return '<button type="button" class="' + cls + '" data-qjump="' + idx + '">' + (idx + 1) + '</button>';
+            }).join("") +
+            '</div>';
+
         var q = quizSession.questions[quizSession.index];
         var chosen = quizSession.answers[q.id];
         var isAnswered = typeof chosen === "number";
         var langCls = q.language === "Java" ? "java" : (q.language === "C++" ? "cpp" : "");
+        var diffCls = (q.difficulty || "Easy").toLowerCase();
 
         html += '<section class="quiz-panel">' +
             '<div class="quiz-meta">' +
-            '<span>Question ' + (quizSession.index + 1) + ' of ' + quizSession.questions.length + '</span>' +
+            '<span>Question ' + (quizSession.index + 1) + ' of ' + quizSession.questions.length + ' · M' + q.moduleId.slice(1) + '</span>' +
+            '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
             '<span class="meta-chip ' + langCls + '">' + escapeHtml(q.language) + '</span>' +
-            '</div>' +
+            '<span class="difficulty-badge ' + diffCls + '">' + escapeHtml(q.difficulty || "Easy") + '</span>' +
+            '<span class="kind-badge">' + escapeHtml(kindLabel(q.kind)) + '</span>' +
+            '</div></div>' +
             '<div class="progress-track" style="margin-bottom:18px;"><div class="progress-fill" style="width:' +
             Math.round(((quizSession.index + (isAnswered ? 1 : 0)) / quizSession.questions.length) * 100) + '%"></div></div>' +
             '<h2 class="quiz-q">' + escapeHtml(q.question) + '</h2>';
 
         if (q.code) {
-            var codeLang = q.language === "C++" ? "cpp" : "java";
-            html += '<div class="cmd-box"><pre><code>' + highlightCode(q.code, codeLang) + '</code></pre></div>';
+            html += '<div class="cmd-box"><pre><code>' + highlightCode(q.code, q.language === "C++" ? "cpp" : "java") + '</code></pre></div>';
         }
 
         html += '<div class="quiz-options">' +
@@ -520,6 +848,7 @@
 
         html += '<div class="quiz-actions">' +
             '<button type="button" id="quiz-prev-btn" class="btn"' + (quizSession.index === 0 ? " disabled" : "") + '>Previous</button>' +
+            '<span style="font-size:12px;color:var(--muted);">Keys: <span class="kbd">A–D</span> or <span class="kbd">1–4</span></span>' +
             '<button type="button" id="quiz-next-btn" class="btn btn-primary"' + (!isAnswered ? " disabled" : "") + '>' +
             (quizSession.index + 1 === quizSession.questions.length ? "Finish quiz" : "Next question") + '</button>' +
             '</div></section>';
@@ -527,6 +856,219 @@
         return html;
     }
 
+    function renderExamSimulator() {
+        // Finished Report
+        if (examSession.finished) {
+            var correct = 0;
+            var byMod = {};
+            var missed = [];
+            examSession.questions.forEach(function (q) {
+                if (!byMod[q.moduleId]) byMod[q.moduleId] = { total: 0, correct: 0 };
+                byMod[q.moduleId].total++;
+                if (examSession.answers[q.id] === q.correctIndex) {
+                    correct++;
+                    byMod[q.moduleId].correct++;
+                } else {
+                    missed.push(q);
+                }
+            });
+            var pct = Math.round((correct / examSession.questions.length) * 100);
+            var elapsed = examSession.durationSeconds - examSession.secondsLeft;
+
+            var weakestMod = null;
+            var weakestPct = 101;
+            Object.keys(byMod).forEach(function (mid) {
+                var mp = Math.round((byMod[mid].correct / byMod[mid].total) * 100);
+                if (mp < weakestPct) { weakestPct = mp; weakestMod = mid; }
+            });
+
+            var html = '<section class="quiz-panel"><div class="score-summary">' +
+                '<div class="meta-chip">' + escapeHtml(examSession.label) + ' · Time used ' + formatTime(elapsed) + '</div>' +
+                '<div class="score-big">' + pct + '%</div>' +
+                '<span class="pass-badge ' + (pct >= 75 ? "pass" : "review") + '">' + (pct >= 75 ? "Pass (>= 75%)" : "Review recommended") + '</span>' +
+                '<p style="margin-top:8px;">' + correct + ' of ' + examSession.questions.length + ' correct</p>' +
+                '<div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:16px;">' +
+                '<button type="button" id="exam-new-btn" class="btn btn-primary">New timed exam</button>' +
+                (missed.length ? '<button type="button" id="exam-retry-missed-btn" class="btn">Practice ' + missed.length + ' missed</button>' : '') +
+                (weakestMod && weakestPct < 100 ? '<button type="button" class="btn" data-jump-mod="' + weakestMod + '">Study weakest: Module ' + weakestMod.slice(1) + '</button>' : '') +
+                '</div></div></section>';
+
+            html += '<section class="sheet" style="margin-top:16px;"><h2>Per-module accuracy breakdown</h2><div class="mastery-grid">' +
+                Object.keys(byMod).sort().map(function (mid) {
+                    var m = getModuleById(mid);
+                    var st = byMod[mid];
+                    var mp = Math.round((st.correct / st.total) * 100);
+                    return '<div class="mastery-item"><div class="mastery-row"><span>M' + m.number + ': ' + escapeHtml(m.title.split(":")[0]) + '</span>' +
+                        '<span>' + mp + '% (' + st.correct + '/' + st.total + ')</span></div>' +
+                        '<div class="progress-track"><div class="progress-fill" style="width:' + mp + '%"></div></div></div>';
+                }).join("") + '</div></section>';
+
+            html += '<section class="sheet"><h2>Answer key review (' + missed.length + ' missed)</h2>' +
+                (missed.length ? missed.map(function (q) {
+                    var userAns = examSession.answers[q.id];
+                    return '<div class="exercise-card"><strong>' + escapeHtml(q.question) + '</strong>' +
+                        (q.code ? '<div class="cmd-box" style="margin:8px 0;"><pre><code>' + highlightCode(q.code, q.language === "C++" ? "cpp" : "java") + '</code></pre></div>' : '') +
+                        '<p style="margin:6px 0 4px;"><strong>Your answer:</strong> ' + (typeof userAns === "number" ? escapeHtml(q.options[userAns]) : "<em>Unanswered</em>") + '</p>' +
+                        '<p style="margin:0 0 6px;color:var(--ok);"><strong>Correct answer:</strong> ' + escapeHtml(q.options[q.correctIndex]) + '</p>' +
+                        '<p style="margin:0;color:var(--muted);font-size:13.5px;">' + escapeHtml(q.explanation) + '</p></div>';
+                }).join("") : '<p>Perfect score! Every single exam question was answered correctly.</p>') +
+                '</section>';
+            return html;
+        }
+
+        // Active Timed Exam
+        if (examSession.active) {
+            var q = examSession.questions[examSession.index];
+            var chosen = examSession.answers[q.id];
+            var isFlagged = !!examSession.flagged[q.id];
+            var answeredCount = Object.keys(examSession.answers).length;
+            var langCls = q.language === "Java" ? "java" : (q.language === "C++" ? "cpp" : "");
+
+            var html = '<section class="quiz-panel">' +
+                '<div class="exam-topbar">' +
+                '<div><strong>' + escapeHtml(examSession.label) + '</strong><br>' +
+                '<span style="font-size:12.5px;color:var(--muted);">' + answeredCount + '/' + examSession.questions.length + ' answered · answers hidden until submit</span></div>' +
+                '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">' +
+                '<span id="exam-timer-display" class="exam-timer' + (examSession.secondsLeft <= 120 ? " urgent" : "") + '">' + formatTime(examSession.secondsLeft) + '</span>' +
+                '<button type="button" id="exam-submit-btn" class="btn btn-primary">Submit exam</button>' +
+                '</div></div>';
+
+            html += '<div class="quiz-nav-dots" role="navigation" aria-label="Exam question grid">' +
+                examSession.questions.map(function (item, idx) {
+                    var cls = "q-dot";
+                    if (idx === examSession.index) cls += " current";
+                    else if (typeof examSession.answers[item.id] === "number") cls += " answered";
+                    if (examSession.flagged[item.id]) cls += " flagged";
+                    return '<button type="button" class="' + cls + '" data-exam-jump="' + idx + '">' + (idx + 1) + '</button>';
+                }).join("") +
+                '</div>';
+
+            html += '<div class="quiz-meta">' +
+                '<span>Question ' + (examSession.index + 1) + ' of ' + examSession.questions.length + '</span>' +
+                '<div style="display:flex;gap:6px;align-items:center;">' +
+                '<span class="meta-chip ' + langCls + '">' + escapeHtml(q.language) + '</span>' +
+                '<button type="button" id="exam-flag-btn" class="btn btn-small' + (isFlagged ? " btn-flagged" : "") + '">' + (isFlagged ? "Flagged" : "Flag for review") + '</button>' +
+                '</div></div>' +
+                '<h2 class="quiz-q">' + escapeHtml(q.question) + '</h2>' +
+                (q.code ? '<div class="cmd-box"><pre><code>' + highlightCode(q.code, q.language === "C++" ? "cpp" : "java") + '</code></pre></div>' : '') +
+                '<div class="quiz-options">' +
+                q.options.map(function (opt, i) {
+                    var selected = chosen === i;
+                    return '<button type="button" class="quiz-opt' + (selected ? " correct" : "") + '" data-exam-opt="' + i + '" style="' +
+                        (selected ? "background:var(--cpp-soft);border-color:var(--cpp);color:var(--ink);" : "") + '">' +
+                        '<span class="opt-key">' + String.fromCharCode(65 + i) + '.</span>' +
+                        '<span>' + escapeHtml(opt) + '</span></button>';
+                }).join("") +
+                '</div>' +
+                '<div class="quiz-actions">' +
+                '<button type="button" id="exam-prev-btn" class="btn"' + (examSession.index === 0 ? " disabled" : "") + '>Previous</button>' +
+                '<button type="button" id="exam-next-btn" class="btn btn-primary">' +
+                (examSession.index + 1 === examSession.questions.length ? "Review / Submit" : "Next question") + '</button>' +
+                '</div></section>';
+            return html;
+        }
+
+        // Setup Screen
+        return '<section class="quiz-panel">' +
+            '<h2 style="margin:0 0 6px;">Configure your timed exam</h2>' +
+            '<p style="color:var(--muted);margin:0;">Simulates a real exam: countdown clock, flag-for-review markers, and no hints or feedback until you submit.</p>' +
+            '<div class="exam-preset-grid">' +
+            Object.keys(EXAM_PRESETS).map(function (key) {
+                var p = EXAM_PRESETS[key];
+                return '<button type="button" class="preset-card' + (examConfig.preset === key ? " active" : "") + '" data-exam-preset="' + key + '">' +
+                    '<div class="preset-title">' + escapeHtml(p.label) + '</div>' +
+                    '<div class="preset-meta">' + escapeHtml(p.meta) + '</div></button>';
+            }).join("") +
+            '</div>' +
+            '<div class="toolbar">' +
+            '<select id="exam-scope-select" aria-label="Exam topic scope">' +
+            '<option value="all"' + (examConfig.scope === "all" ? " selected" : "") + '>All 8 modules</option>' +
+            DATA.modules.map(function (m) {
+                return '<option value="' + m.id + '"' + (examConfig.scope === m.id ? " selected" : "") + '>Module ' + m.number + ': ' + escapeHtml(m.title) + '</option>';
+            }).join("") +
+            '</select>' +
+            '<select id="exam-lang-select" aria-label="Exam language scope">' +
+            '<option value="all"' + (examConfig.lang === "all" ? " selected" : "") + '>All languages</option>' +
+            '<option value="Java"' + (examConfig.lang === "Java" ? " selected" : "") + '>Java focus</option>' +
+            '<option value="C++"' + (examConfig.lang === "C++" ? " selected" : "") + '>C++ focus</option>' +
+            '<option value="Both"' + (examConfig.lang === "Both" ? " selected" : "") + '>Both / DSA</option>' +
+            '</select>' +
+            '<button type="button" id="exam-start-btn" class="btn btn-primary">Start timed exam</button>' +
+            '</div></section>';
+    }
+
+    function renderSyntaxDrills() {
+        if (!drillSession.drills.length && state.drillFilter !== "unsolved") {
+            buildDrillDeck(false);
+        }
+
+        var html = '<div class="toolbar">' +
+            '<select id="drill-mod-select" aria-label="Filter drills by module">' +
+            '<option value="all"' + (state.drillFilter === "all" ? " selected" : "") + '>All 24 drills</option>' +
+            '<option value="unsolved"' + (state.drillFilter === "unsolved" ? " selected" : "") + '>Unsolved only (' + (DATA.codeDrills.length - state.solvedDrills.length) + ')</option>' +
+            DATA.modules.map(function (m) {
+                return '<option value="' + m.id + '"' + (state.drillFilter === m.id ? " selected" : "") + '>Module ' + m.number + ': ' + escapeHtml(m.title) + '</option>';
+            }).join("") +
+            '</select>' +
+            '<select id="drill-lang-select" aria-label="Filter drills by language">' +
+            '<option value="all"' + (state.drillLangFilter === "all" ? " selected" : "") + '>All languages</option>' +
+            '<option value="Java"' + (state.drillLangFilter === "Java" ? " selected" : "") + '>Java</option>' +
+            '<option value="C++"' + (state.drillLangFilter === "C++" ? " selected" : "") + '>C++</option>' +
+            '</select>' +
+            '<button type="button" id="drill-shuffle-btn" class="btn">Shuffle drills</button>' +
+            '</div>';
+
+        if (!drillSession.drills.length) {
+            return html + '<section class="quiz-panel"><p>Every drill in this filter is already solved! Switch to "All 24 drills" to review them again.</p></section>';
+        }
+
+        var d = drillSession.drills[drillSession.index];
+        var isSolved = state.solvedDrills.indexOf(d.id) !== -1;
+        var langCls = d.language === "Java" ? "java" : (d.language === "C++" ? "cpp" : "");
+        var inputCls = "drill-input" + (drillSession.checked ? (drillSession.isCorrect ? " correct" : " wrong") : "");
+
+        html += '<section class="quiz-panel">' +
+            '<div class="quiz-meta">' +
+            '<span>Drill ' + (drillSession.index + 1) + ' of ' + drillSession.drills.length + ' · M' + d.moduleId.slice(1) + '</span>' +
+            '<div style="display:flex;gap:6px;">' +
+            '<span class="meta-chip ' + langCls + '">' + escapeHtml(d.language) + '</span>' +
+            (isSolved ? '<span class="difficulty-badge easy">Solved</span>' : '') +
+            '</div></div>' +
+            '<h2 class="quiz-q">' + escapeHtml(d.title) + '</h2>' +
+            '<p style="color:var(--muted);margin:0;">' + escapeHtml(d.prompt) + '</p>' +
+            '<div class="drill-code-box">' +
+            escapeHtml(d.codeBefore) +
+            '<input id="drill-answer-input" type="text" class="' + inputCls + '" value="' + escapeHtml(drillSession.inputVal) + '" placeholder="type syntax here" autocomplete="off" spellcheck="false">' +
+            escapeHtml(d.codeAfter) +
+            '</div>' +
+            '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">' +
+            '<button type="button" id="drill-check-btn" class="btn btn-primary">Check answer</button>' +
+            '<button type="button" id="drill-hint-btn" class="btn">Show hint</button>' +
+            '<button type="button" id="drill-reveal-btn" class="btn">Reveal answer</button>' +
+            '</div>';
+
+        if (drillSession.showHint) {
+            html += '<div class="pitfall-box"><strong>Hint:</strong> ' + escapeHtml(d.hint) + '</div>';
+        }
+        if (drillSession.checked) {
+            html += '<div class="quiz-feedback ' + (drillSession.isCorrect ? "correct" : "wrong") + '">' +
+                '<strong>' + (drillSession.isCorrect ? "Exact match!" : "Not quite — expected: ") + '</strong>' +
+                (drillSession.isCorrect ? "" : '<code>' + escapeHtml(d.answers[0]) + '</code>. ') +
+                escapeHtml(d.explanation) + '</div>';
+        } else if (drillSession.revealed) {
+            html += '<div class="quiz-feedback"><strong>Answer:</strong> <code>' + escapeHtml(d.answers[0]) + '</code> — ' + escapeHtml(d.explanation) + '</div>';
+        }
+
+        html += '<div class="quiz-actions">' +
+            '<button type="button" id="drill-prev-btn" class="btn">Previous drill</button>' +
+            '<span style="font-size:12px;color:var(--muted);">Press <span class="kbd">Enter</span> to check</span>' +
+            '<button type="button" id="drill-next-btn" class="btn btn-primary">Next drill</button>' +
+            '</div></section>';
+
+        return html;
+    }
+
+    // --- Flashcards ---
     function buildDeck(filterKey, doShuffle) {
         state.cardFilter = filterKey;
         var cards = [];
@@ -608,6 +1150,7 @@
         return html;
     }
 
+    // --- Setup Guide & Cheat Sheet ---
     function renderSetupGuide() {
         var guide = DATA.setupGuide;
         var os = state.setupOs || "windows";
@@ -626,7 +1169,7 @@
             '<button type="button" data-setup-os="linux" class="' + (os === "linux" ? "active" : "") + '">Linux</button>' +
             '</div></div>';
 
-        steps.forEach(function (st, idx) {
+        steps.forEach(function (st) {
             html += '<section class="setup-step">' +
                 '<div class="setup-step-head"><span class="step-badge">' + st.step + '</span><h3>' + escapeHtml(st.title) + '</h3></div>' +
                 '<p>' + escapeHtml(st.summary) + '</p>' +
@@ -745,6 +1288,23 @@ while (std::getline(in, line)) {
         bindStageEvents();
     }
 
+    function checkCurrentDrill() {
+        var d = drillSession.drills[drillSession.index];
+        if (!d) return;
+        var inputEl = document.getElementById("drill-answer-input");
+        if (inputEl) drillSession.inputVal = inputEl.value;
+        var userNorm = normalizeDrillAnswer(drillSession.inputVal);
+        var ok = d.answers.some(function (ans) { return normalizeDrillAnswer(ans) === userNorm; });
+        drillSession.checked = true;
+        drillSession.isCorrect = ok;
+        if (ok && state.solvedDrills.indexOf(d.id) === -1) {
+            state.solvedDrills.push(d.id);
+            saveState();
+            showToast("Drill solved!");
+        }
+        render();
+    }
+
     function bindStageEvents() {
         var mod = getModuleById(state.activeModuleId);
 
@@ -759,6 +1319,32 @@ while (std::getline(in, line)) {
                     state.completedModules.splice(idx, 1);
                     showToast("Module " + mod.number + " unmarked");
                 }
+                saveState();
+                render();
+            });
+        }
+
+        // Inline Quick Checks inside Curriculum
+        document.querySelectorAll("[data-inline-qid]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+                var qid = btn.dataset.inlineQid;
+                var choice = parseInt(btn.dataset.inlineOpt, 10);
+                if (!state.inlineAnswers) state.inlineAnswers = {};
+                state.inlineAnswers[qid] = choice;
+                var q = DATA.quizzes.find(function (item) { return item.id === qid; });
+                if (q) recordQuizAnswer(q, choice === q.correctIndex);
+                saveState();
+                render();
+            });
+        });
+
+        var resetInline = document.getElementById("reset-inline-btn");
+        if (resetInline) {
+            resetInline.addEventListener("click", function () {
+                var mid = resetInline.dataset.mod;
+                DATA.quizzes.filter(function (q) { return q.moduleId === mid; }).forEach(function (q) {
+                    if (state.inlineAnswers) delete state.inlineAnswers[q.id];
+                });
                 saveState();
                 render();
             });
@@ -788,6 +1374,7 @@ while (std::getline(in, line)) {
 
         document.querySelectorAll("[data-jump-mod]").forEach(function (btn) {
             btn.addEventListener("click", function () {
+                stopExamTimer();
                 state.view = "curriculum";
                 state.activeModuleId = btn.dataset.jumpMod;
                 saveState();
@@ -798,8 +1385,14 @@ while (std::getline(in, line)) {
 
         document.querySelectorAll("[data-quiz-mod]").forEach(function (btn) {
             btn.addEventListener("click", function () {
+                stopExamTimer();
                 state.view = "quiz";
-                startQuiz(btn.dataset.quizMod);
+                state.quizMode = "practice";
+                state.quizFilter = btn.dataset.quizMod;
+                state.quizLangFilter = "all";
+                state.quizDiffFilter = "all";
+                state.quizKindFilter = "all";
+                startPracticeQuiz(false);
                 render();
                 window.scrollTo({ top: 0, behavior: "smooth" });
             });
@@ -813,32 +1406,57 @@ while (std::getline(in, line)) {
             });
         });
 
-        // Quiz events
-        var qSelect = document.getElementById("quiz-select");
-        if (qSelect) {
-            qSelect.addEventListener("change", function () {
-                startQuiz(qSelect.value);
+        // Quiz Lab mode tabs
+        document.querySelectorAll("[data-qmode]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+                if (state.quizMode === "exam" && btn.dataset.qmode !== "exam" && examSession.active) {
+                    if (!window.confirm("Leave active timed exam? Your timer will stop.")) return;
+                    stopExamTimer();
+                    examSession.active = false;
+                }
+                state.quizMode = btn.dataset.qmode;
+                saveState();
                 render();
             });
-        }
-        var qRestart = document.getElementById("quiz-restart-btn");
-        if (qRestart) qRestart.addEventListener("click", function () { startQuiz(state.quizFilter); render(); });
+        });
+
+        // Practice Quiz events
+        var qSelect = document.getElementById("quiz-select");
+        if (qSelect) qSelect.addEventListener("change", function () { state.quizFilter = qSelect.value; startPracticeQuiz(false); render(); });
+        var qLang = document.getElementById("quiz-lang-select");
+        if (qLang) qLang.addEventListener("change", function () { state.quizLangFilter = qLang.value; startPracticeQuiz(false); render(); });
+        var qDiff = document.getElementById("quiz-diff-select");
+        if (qDiff) qDiff.addEventListener("change", function () { state.quizDiffFilter = qDiff.value; startPracticeQuiz(false); render(); });
+        var qKind = document.getElementById("quiz-kind-select");
+        if (qKind) qKind.addEventListener("change", function () { state.quizKindFilter = qKind.value; startPracticeQuiz(false); render(); });
+        var qShuffle = document.getElementById("quiz-shuffle-btn");
+        if (qShuffle) qShuffle.addEventListener("click", function () { startPracticeQuiz(true); showToast("Questions shuffled"); render(); });
+        var qClear = document.getElementById("quiz-clear-filters-btn");
+        if (qClear) qClear.addEventListener("click", function () {
+            state.quizFilter = "all"; state.quizLangFilter = "all"; state.quizDiffFilter = "all"; state.quizKindFilter = "all";
+            startPracticeQuiz(false); render();
+        });
         var qRestart2 = document.getElementById("quiz-restart-btn2");
-        if (qRestart2) qRestart2.addEventListener("click", function () { startQuiz(state.quizFilter); render(); });
+        if (qRestart2) qRestart2.addEventListener("click", function () { startPracticeQuiz(false); render(); });
         var qRetryMissed = document.getElementById("quiz-retry-missed-btn");
-        if (qRetryMissed) qRetryMissed.addEventListener("click", function () { startQuiz("missed"); render(); });
+        if (qRetryMissed) qRetryMissed.addEventListener("click", function () {
+            state.quizFilter = "missed"; state.quizLangFilter = "all"; state.quizDiffFilter = "all"; state.quizKindFilter = "all";
+            startPracticeQuiz(true); render();
+        });
+
+        document.querySelectorAll("[data-qjump]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+                quizSession.index = parseInt(btn.dataset.qjump, 10);
+                render();
+            });
+        });
 
         document.querySelectorAll("[data-quiz-opt]").forEach(function (btn) {
             btn.addEventListener("click", function () {
                 var q = quizSession.questions[quizSession.index];
                 var choice = parseInt(btn.dataset.quizOpt, 10);
                 quizSession.answers[q.id] = choice;
-                var mIdx = state.quizMissedIds.indexOf(q.id);
-                if (choice === q.correctIndex) {
-                    if (mIdx !== -1) state.quizMissedIds.splice(mIdx, 1);
-                } else {
-                    if (mIdx === -1) state.quizMissedIds.push(q.id);
-                }
+                recordQuizAnswer(q, choice === q.correctIndex);
                 saveState();
                 render();
             });
@@ -858,24 +1476,115 @@ while (std::getline(in, line)) {
                 quizSession.questions.forEach(function (q) {
                     if (quizSession.answers[q.id] === q.correctIndex) ok++;
                 });
-                state.quizLastScore = Math.round((ok / quizSession.questions.length) * 100);
+                pushQuizHistory(quizSession.label, "Practice", ok, quizSession.questions.length);
                 saveState();
             }
             render();
         });
 
+        // Exam Simulator events
+        document.querySelectorAll("[data-exam-preset]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+                examConfig.preset = btn.dataset.examPreset;
+                render();
+            });
+        });
+        var eScope = document.getElementById("exam-scope-select");
+        if (eScope) eScope.addEventListener("change", function () { examConfig.scope = eScope.value; });
+        var eLang = document.getElementById("exam-lang-select");
+        if (eLang) eLang.addEventListener("change", function () { examConfig.lang = eLang.value; });
+        var eStart = document.getElementById("exam-start-btn");
+        if (eStart) eStart.addEventListener("click", startTimedExam);
+        var eNew = document.getElementById("exam-new-btn");
+        if (eNew) eNew.addEventListener("click", function () { examSession.finished = false; examSession.active = false; render(); });
+        var eRetryMissed = document.getElementById("exam-retry-missed-btn");
+        if (eRetryMissed) eRetryMissed.addEventListener("click", function () {
+            state.quizMode = "practice"; state.quizFilter = "missed";
+            state.quizLangFilter = "all"; state.quizDiffFilter = "all"; state.quizKindFilter = "all";
+            startPracticeQuiz(true); render();
+        });
+        var eSubmit = document.getElementById("exam-submit-btn");
+        if (eSubmit) eSubmit.addEventListener("click", function () {
+            var unanswered = examSession.questions.length - Object.keys(examSession.answers).length;
+            var msg = unanswered > 0 ? "Submit exam now? (" + unanswered + " unanswered)" : "Submit exam and view your report?";
+            if (window.confirm(msg)) submitExam(false);
+        });
+        var eFlag = document.getElementById("exam-flag-btn");
+        if (eFlag) eFlag.addEventListener("click", function () {
+            var q = examSession.questions[examSession.index];
+            examSession.flagged[q.id] = !examSession.flagged[q.id];
+            render();
+        });
+        document.querySelectorAll("[data-exam-jump]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+                examSession.index = parseInt(btn.dataset.examJump, 10);
+                render();
+            });
+        });
+        document.querySelectorAll("[data-exam-opt]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+                var q = examSession.questions[examSession.index];
+                examSession.answers[q.id] = parseInt(btn.dataset.examOpt, 10);
+                render();
+            });
+        });
+        var ePrev = document.getElementById("exam-prev-btn");
+        if (ePrev) ePrev.addEventListener("click", function () {
+            if (examSession.index > 0) { examSession.index--; render(); }
+        });
+        var eNext = document.getElementById("exam-next-btn");
+        if (eNext) eNext.addEventListener("click", function () {
+            if (examSession.index + 1 < examSession.questions.length) {
+                examSession.index++;
+                render();
+            } else if (window.confirm("You reached the last question. Submit exam now?")) {
+                submitExam(false);
+            }
+        });
+
+        // Syntax Drills events
+        var dMod = document.getElementById("drill-mod-select");
+        if (dMod) dMod.addEventListener("change", function () { state.drillFilter = dMod.value; buildDrillDeck(false); render(); });
+        var dLang = document.getElementById("drill-lang-select");
+        if (dLang) dLang.addEventListener("change", function () { state.drillLangFilter = dLang.value; buildDrillDeck(false); render(); });
+        var dShuf = document.getElementById("drill-shuffle-btn");
+        if (dShuf) dShuf.addEventListener("click", function () { buildDrillDeck(true); showToast("Drills shuffled"); render(); });
+        var dInput = document.getElementById("drill-answer-input");
+        if (dInput) {
+            dInput.addEventListener("input", function () { drillSession.inputVal = dInput.value; });
+            dInput.addEventListener("keydown", function (e) {
+                if (e.key === "Enter") { e.preventDefault(); checkCurrentDrill(); }
+            });
+        }
+        var dCheck = document.getElementById("drill-check-btn");
+        if (dCheck) dCheck.addEventListener("click", checkCurrentDrill);
+        var dHint = document.getElementById("drill-hint-btn");
+        if (dHint) dHint.addEventListener("click", function () { drillSession.showHint = true; render(); });
+        var dReveal = document.getElementById("drill-reveal-btn");
+        if (dReveal) dReveal.addEventListener("click", function () {
+            var d = drillSession.drills[drillSession.index];
+            if (d) { drillSession.inputVal = d.answers[0]; drillSession.revealed = true; render(); }
+        });
+        var dPrev = document.getElementById("drill-prev-btn");
+        if (dPrev) dPrev.addEventListener("click", function () {
+            if (!drillSession.drills.length) return;
+            drillSession.index = (drillSession.index - 1 + drillSession.drills.length) % drillSession.drills.length;
+            drillSession.inputVal = ""; drillSession.checked = false; drillSession.revealed = false; drillSession.showHint = false;
+            render();
+        });
+        var dNext = document.getElementById("drill-next-btn");
+        if (dNext) dNext.addEventListener("click", function () {
+            if (!drillSession.drills.length) return;
+            drillSession.index = (drillSession.index + 1) % drillSession.drills.length;
+            drillSession.inputVal = ""; drillSession.checked = false; drillSession.revealed = false; drillSession.showHint = false;
+            render();
+        });
+
         // Flashcard events
         var cSelect = document.getElementById("card-select");
-        if (cSelect) cSelect.addEventListener("change", function () {
-            buildDeck(cSelect.value, false);
-            render();
-        });
+        if (cSelect) cSelect.addEventListener("change", function () { buildDeck(cSelect.value, false); render(); });
         var cShuffle = document.getElementById("deck-shuffle-btn");
-        if (cShuffle) cShuffle.addEventListener("click", function () {
-            buildDeck(state.cardFilter, true);
-            showToast("Deck shuffled");
-            render();
-        });
+        if (cShuffle) cShuffle.addEventListener("click", function () { buildDeck(state.cardFilter, true); showToast("Deck shuffled"); render(); });
         var activeCard = document.getElementById("active-flashcard");
         if (activeCard) activeCard.addEventListener("click", function () {
             deckSession.flipped = !deckSession.flipped;
@@ -892,11 +1601,7 @@ while (std::getline(in, line)) {
 
         // Setup events
         document.querySelectorAll("[data-setup-os]").forEach(function (btn) {
-            btn.addEventListener("click", function () {
-                state.setupOs = btn.dataset.setupOs;
-                saveState();
-                render();
-            });
+            btn.addEventListener("click", function () { state.setupOs = btn.dataset.setupOs; saveState(); render(); });
         });
         document.querySelectorAll("[data-check-id]").forEach(function (cb) {
             cb.addEventListener("change", function () {
@@ -904,12 +1609,10 @@ while (std::getline(in, line)) {
                 var idx = state.setupChecklist.indexOf(id);
                 if (cb.checked && idx === -1) state.setupChecklist.push(id);
                 if (!cb.checked && idx !== -1) state.setupChecklist.splice(idx, 1);
-                saveState();
-                render();
+                saveState(); render();
             });
         });
 
-        // Print
         var printBtn = document.getElementById("print-sheet-btn");
         if (printBtn) printBtn.addEventListener("click", function () { window.print(); });
     }
@@ -978,6 +1681,7 @@ while (std::getline(in, line)) {
             box.querySelectorAll("[data-search-idx]").forEach(function (btn) {
                 btn.addEventListener("click", function () {
                     var item = matches[parseInt(btn.dataset.searchIdx, 10)];
+                    stopExamTimer();
                     if (item.type === "module") {
                         state.view = "curriculum";
                         state.activeModuleId = item.id;
@@ -1006,6 +1710,11 @@ while (std::getline(in, line)) {
     // --- Wire Global Shell Events ---
     document.querySelectorAll(".nav-btn").forEach(function (btn) {
         btn.addEventListener("click", function () {
+            if (state.view === "quiz" && examSession.active && btn.dataset.view !== "quiz") {
+                if (!window.confirm("Leave active timed exam? Your timer will stop.")) return;
+                stopExamTimer();
+                examSession.active = false;
+            }
             state.view = btn.dataset.view;
             saveState();
             closeMobileDrawer();
@@ -1017,6 +1726,8 @@ while (std::getline(in, line)) {
     document.getElementById("module-nav-list").addEventListener("click", function (e) {
         var btn = e.target.closest("[data-module-id]");
         if (!btn) return;
+        stopExamTimer();
+        examSession.active = false;
         state.view = "curriculum";
         state.activeModuleId = btn.dataset.moduleId;
         saveState();
@@ -1043,9 +1754,15 @@ while (std::getline(in, line)) {
     document.getElementById("sidebar-backdrop").addEventListener("click", closeMobileDrawer);
 
     document.getElementById("reset-progress-btn").addEventListener("click", function () {
-        if (window.confirm("Reset all saved module progress, quiz history, flashcard status, and setup checklist?")) {
-            state = Object.assign({}, DEFAULT_STATE, { completedModules: [], quizMissedIds: [], cardStatus: {}, setupChecklist: [] });
-            quizSession = { questions: [], index: 0, answers: {}, finished: false, label: "All 40 questions" };
+        if (window.confirm("Reset all saved module progress, quiz history, drill progress, flashcard status, and setup checklist?")) {
+            stopExamTimer();
+            state = Object.assign({}, DEFAULT_STATE, {
+                completedModules: [], quizMissedIds: [], quizStatsByModule: {},
+                quizHistory: [], inlineAnswers: {}, solvedDrills: [], cardStatus: {}, setupChecklist: []
+            });
+            quizSession = { questions: [], index: 0, answers: {}, finished: false, label: "All 80 questions" };
+            examSession = { active: false, finished: false, questions: [], index: 0, answers: {}, flagged: {}, secondsLeft: 0, durationSeconds: 0, label: "" };
+            drillSession = { drills: [], index: 0, inputVal: "", checked: false, isCorrect: false, revealed: false, showHint: false };
             deckSession = { cards: [], index: 0, flipped: false };
             saveState();
             showToast("Progress reset");
@@ -1054,19 +1771,36 @@ while (std::getline(in, line)) {
     });
 
     document.addEventListener("keydown", function (e) {
-        if (state.view !== "flashcards") return;
-        if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT")) return;
-        if (e.code === "Space") {
-            e.preventDefault();
-            var el = document.getElementById("active-flashcard");
-            if (el) {
-                deckSession.flipped = !deckSession.flipped;
-                el.classList.toggle("flipped", deckSession.flipped);
+        var tag = e.target && e.target.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+        if (state.view === "flashcards") {
+            if (e.code === "Space") {
+                e.preventDefault();
+                var el = document.getElementById("active-flashcard");
+                if (el) {
+                    deckSession.flipped = !deckSession.flipped;
+                    el.classList.toggle("flipped", deckSession.flipped);
+                }
+            } else if (e.code === "ArrowRight") stepCard(1);
+            else if (e.code === "ArrowLeft") stepCard(-1);
+            return;
+        }
+
+        // Practice Quiz keyboard shortcuts (1-4 or A-D)
+        if (state.view === "quiz" && state.quizMode === "practice" && !quizSession.finished && quizSession.questions.length) {
+            var k = e.key.toLowerCase();
+            var idxMap = { "1": 0, "2": 1, "3": 2, "4": 3, "a": 0, "b": 1, "c": 2, "d": 3 };
+            if (Object.prototype.hasOwnProperty.call(idxMap, k)) {
+                var q = quizSession.questions[quizSession.index];
+                if (q && typeof quizSession.answers[q.id] !== "number") {
+                    var choice = idxMap[k];
+                    quizSession.answers[q.id] = choice;
+                    recordQuizAnswer(q, choice === q.correctIndex);
+                    saveState();
+                    render();
+                }
             }
-        } else if (e.code === "ArrowRight") {
-            stepCard(1);
-        } else if (e.code === "ArrowLeft") {
-            stepCard(-1);
         }
     });
 

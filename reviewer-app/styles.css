@@ -300,6 +300,26 @@ button, input, select {
     font-size: 13.5px;
     font-weight: 500;
     cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.nav-badge {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--surface-alt);
+    border: 1px solid var(--border);
+    color: var(--muted);
+}
+
+.nav-btn.active .nav-badge {
+    background: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.28);
+    color: #FFFFFF;
 }
 
 .nav-btn:hover {
@@ -962,6 +982,290 @@ details.disclosure .disclosure-body {
     font-weight: 700;
     letter-spacing: -0.02em;
     margin: 6px 0;
+}
+
+/* Inline Module Quick Checks */
+.quick-check-item {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 14px 16px;
+    margin-top: 12px;
+    background: var(--paper);
+}
+
+.quick-check-q {
+    font-weight: 600;
+    font-size: 14.5px;
+    margin: 6px 0 10px;
+}
+
+.quick-check-opts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 8px;
+}
+
+.quick-check-opts .quiz-opt {
+    padding: 9px 12px;
+    font-size: 13px;
+}
+
+/* Quiz Analytics Strip */
+.analytics-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px;
+    margin-bottom: 16px;
+}
+
+.stat-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 11px 14px;
+}
+
+.stat-label {
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.stat-value {
+    font-family: var(--mono);
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--ink);
+    margin-top: 2px;
+}
+
+.mastery-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 10px 16px;
+    margin-top: 10px;
+}
+
+.mastery-item {
+    font-size: 12.5px;
+}
+
+.mastery-row {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 4px;
+    color: var(--ink);
+}
+
+.mastery-row span:last-child {
+    font-family: var(--mono);
+    color: var(--muted);
+}
+
+/* Question Navigator Dot Strip */
+.quiz-nav-dots {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 16px;
+}
+
+.q-dot {
+    min-width: 30px;
+    height: 30px;
+    padding: 0 6px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.q-dot:hover {
+    border-color: var(--ink);
+    color: var(--ink);
+}
+
+.q-dot.answered {
+    background: var(--cpp-soft);
+    border-color: var(--cpp-border);
+    color: var(--cpp);
+}
+
+.q-dot.correct {
+    background: var(--ok-soft);
+    border-color: var(--ok-border);
+    color: var(--ok);
+}
+
+.q-dot.wrong {
+    background: var(--err-soft);
+    border-color: var(--err-border);
+    color: var(--err);
+}
+
+.q-dot.flagged {
+    border-color: var(--warn);
+    box-shadow: inset 0 -3px 0 var(--warn);
+    color: var(--warn);
+}
+
+.q-dot.current {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: #FFFFFF;
+}
+
+/* Timed Exam Simulator */
+.exam-preset-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 12px;
+    margin: 14px 0 18px;
+}
+
+.preset-card {
+    text-align: left;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--paper);
+    padding: 14px 16px;
+    cursor: pointer;
+}
+
+.preset-card:hover {
+    border-color: var(--ink);
+}
+
+.preset-card.active {
+    background: var(--cpp-soft);
+    border-color: var(--cpp);
+}
+
+.preset-title {
+    font-weight: 600;
+    font-size: 15px;
+    color: var(--ink);
+}
+
+.preset-meta {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 4px;
+}
+
+.exam-topbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding-bottom: 12px;
+    margin-bottom: 14px;
+    border-bottom: 1px solid var(--border);
+}
+
+.exam-timer {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 15px;
+    font-weight: 700;
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: var(--surface-alt);
+    border: 1px solid var(--border-strong);
+    color: var(--ink);
+}
+
+.exam-timer.urgent {
+    background: var(--err-soft);
+    border-color: var(--err-border);
+    color: var(--err);
+}
+
+.btn-flagged {
+    background: var(--warn-soft);
+    border-color: var(--warn-border);
+    color: var(--warn);
+}
+
+/* Badges */
+.kind-badge {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--surface-alt);
+    border: 1px solid var(--border);
+    color: var(--muted);
+}
+
+.pass-badge {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 3px 11px;
+    border-radius: 999px;
+    margin-top: 6px;
+}
+
+.pass-badge.pass {
+    background: var(--ok-soft);
+    border: 1px solid var(--ok-border);
+    color: var(--ok);
+}
+
+.pass-badge.review {
+    background: var(--warn-soft);
+    border: 1px solid var(--warn-border);
+    color: var(--warn);
+}
+
+/* Fill-in-the-Blank Syntax Drills */
+.drill-code-box {
+    background: var(--code-bg);
+    color: var(--code-ink);
+    border-radius: var(--radius-sm);
+    padding: 18px 20px;
+    font-family: var(--mono);
+    font-size: 13.5px;
+    line-height: 1.8;
+    overflow-x: auto;
+    white-space: pre-wrap;
+    margin: 14px 0;
+}
+
+.drill-input {
+    font-family: var(--mono);
+    font-size: 13.5px;
+    color: #FFFFFF;
+    background: #232F49;
+    border: 1.5px solid #60A5FA;
+    border-radius: 4px;
+    padding: 2px 8px;
+    min-width: 150px;
+    max-width: 100%;
+    vertical-align: baseline;
+}
+
+.drill-input:focus {
+    outline: none;
+    border-color: #93C5FD;
+    background: #293857;
+}
+
+.drill-input.correct {
+    border-color: #4ADE80;
+    background: rgba(21, 128, 61, 0.35);
+}
+
+.drill-input.wrong {
+    border-color: #F87171;
+    background: rgba(185, 28, 28, 0.35);
 }
 
 /* Flashcards */
