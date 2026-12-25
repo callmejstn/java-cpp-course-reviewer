@@ -1,0 +1,7 @@
+*.class
+*.exe
+*.out
+cpp/build/
+sample_grades_*.csv
+.DS_Store
+Thumbs.db

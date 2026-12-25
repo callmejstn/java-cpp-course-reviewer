@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DualTrack CS — Java &amp; C++ Course Reviewer</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <header class="mobile-bar">
+        <button id="menu-toggle" class="icon-btn" type="button" aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="sidebar">
+            <span class="hamburger" aria-hidden="true"></span>
+        </button>
+        <div class="mobile-brand">DualTrack CS</div>
+        <div id="mobile-progress-pill" class="progress-pill">0/8</div>
+    </header>
+
+    <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+
+    <div class="app-shell">
+        <aside id="sidebar" class="sidebar" aria-label="Course navigation">
+            <div class="brand-block">
+                <div class="brand-title">DualTrack CS</div>
+                <div class="brand-sub">Java &amp; C++ Full CS Track Reviewer</div>
+            </div>
+
+            <div class="progress-summary" aria-label="Overall course progress">
+                <div class="progress-row">
+                    <span>Mastery progress</span>
+                    <strong id="overall-pct">0%</strong>
+                </div>
+                <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="overall-bar-track">
+                    <div class="progress-fill" id="overall-bar-fill"></div>
+                </div>
+                <div class="progress-metrics">
+                    <span id="metric-modules">0/8 modules</span>
+                    <span id="metric-quiz">Quiz: —</span>
+                    <span id="metric-cards">0/40 cards</span>
+                </div>
+            </div>
+
+            <div class="search-wrap">
+                <label for="global-search" class="sr-only">Search lessons, comparisons, and flashcards</label>
+                <input id="global-search" type="search" placeholder="Search concepts, STL, RAII..." autocomplete="off">
+                <div id="search-results" class="search-results" hidden></div>
+            </div>
+
+            <nav class="primary-nav" aria-label="Study modes">
+                <button type="button" class="nav-btn active" data-view="curriculum">Curriculum</button>
+                <button type="button" class="nav-btn" data-view="diff">Java vs C++ Diff</button>
+                <button type="button" class="nav-btn" data-view="quiz">Quiz Lab</button>
+                <button type="button" class="nav-btn" data-view="flashcards">Flashcards</button>
+                <button type="button" class="nav-btn" data-view="setup">VS Code Setup</button>
+                <button type="button" class="nav-btn" data-view="cheatsheet">Cheat Sheet</button>
+            </nav>
+
+            <div class="module-nav-section">
+                <div class="module-nav-heading">Modules</div>
+                <ul id="module-nav-list" class="module-nav-list"></ul>
+            </div>
+
+            <div class="sidebar-footer">
+                <button type="button" id="reset-progress-btn" class="ghost-btn">Reset saved progress</button>
+            </div>
+        </aside>
+
+        <main id="app-stage" class="app-stage" tabindex="-1"></main>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+    <script src="data/curriculum.js" defer></script>
+    <script src="data/comparisons.js" defer></script>
+    <script src="data/quizzes.js" defer></script>
+    <script src="data/flashcards.js" defer></script>
+    <script src="data/setup-guide.js" defer></script>
+    <script src="app.js" defer></script>
+</body>
+</html>
