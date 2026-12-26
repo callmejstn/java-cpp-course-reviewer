@@ -41,6 +41,10 @@
     box-sizing: border-box;
 }
 
+[hidden] {
+    display: none !important;
+}
+
 html, body {
     margin: 0;
     padding: 0;
@@ -243,6 +247,16 @@ button, input, select {
     display: flex;
     flex-direction: column;
     gap: 2px;
+}
+
+.mobile-menu[hidden] {
+    display: none;
+}
+
+@media (min-width: 821px) {
+    .mobile-menu {
+        display: none !important;
+    }
 }
 
 .mobile-link {
