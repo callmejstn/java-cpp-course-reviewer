@@ -10,65 +10,67 @@
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-    <header class="mobile-bar">
-        <button id="menu-toggle" class="icon-btn" type="button" aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="sidebar">
-            <span class="hamburger" aria-hidden="true"></span>
-        </button>
-        <div class="mobile-brand">DualTrack CS</div>
-        <div id="mobile-progress-pill" class="progress-pill">0/8</div>
-    </header>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <button type="button" id="brand-home-btn" class="brand-btn" aria-label="DualTrack CS Home">
+                <span class="brand-mark" aria-hidden="true">DT</span>
+                <span class="brand-name">DualTrack CS</span>
+            </button>
 
-    <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
-
-    <div class="app-shell">
-        <aside id="sidebar" class="sidebar" aria-label="Course navigation">
-            <div class="brand-block">
-                <div class="brand-title">DualTrack CS</div>
-                <div class="brand-sub">Java &amp; C++ Full CS Track Reviewer</div>
-            </div>
-
-            <div class="progress-summary" aria-label="Overall course progress">
-                <div class="progress-row">
-                    <span>Mastery progress</span>
-                    <strong id="overall-pct">0%</strong>
-                </div>
-                <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="overall-bar-track">
-                    <div class="progress-fill" id="overall-bar-fill"></div>
-                </div>
-                <div class="progress-metrics">
-                    <span id="metric-modules">0/8 modules</span>
-                    <span id="metric-quiz">Quiz: —</span>
-                    <span id="metric-cards">0/40 cards</span>
-                </div>
-            </div>
-
-            <div class="search-wrap">
-                <label for="global-search" class="sr-only">Search lessons, comparisons, and flashcards</label>
-                <input id="global-search" type="search" placeholder="Search concepts, STL, RAII..." autocomplete="off">
-                <div id="search-results" class="search-results" hidden></div>
-            </div>
-
-            <nav class="primary-nav" aria-label="Study modes">
-                <button type="button" class="nav-btn active" data-view="curriculum">Curriculum</button>
-                <button type="button" class="nav-btn" data-view="diff">Java vs C++ Diff</button>
-                <button type="button" class="nav-btn" data-view="quiz">Quiz Lab <span class="nav-badge">80 Qs</span></button>
-                <button type="button" class="nav-btn" data-view="flashcards">Flashcards</button>
-                <button type="button" class="nav-btn" data-view="setup">VS Code Setup</button>
-                <button type="button" class="nav-btn" data-view="cheatsheet">Cheat Sheet</button>
+            <nav class="topnav" aria-label="Main navigation">
+                <button type="button" class="top-link active" data-view="courses">Courses</button>
+                <button type="button" class="top-link" data-view="quiz">Quizzes</button>
+                <button type="button" class="top-link" data-view="flashcards">Flashcards</button>
+                <button type="button" class="top-link" data-view="reference">Reference</button>
+                <button type="button" class="top-link" data-view="setup">VS Code Setup</button>
             </nav>
 
-            <div class="module-nav-section">
-                <div class="module-nav-heading">Modules</div>
-                <ul id="module-nav-list" class="module-nav-list"></ul>
+            <div class="topbar-actions">
+                <button type="button" id="open-search-btn" class="search-trigger" aria-label="Search course (Ctrl+K)">
+                    <svg class="icon-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="11" cy="11" r="8"></circle>
+                        <path d="m21 21-4.3-4.3"></path>
+                    </svg>
+                    <span class="search-trigger-text">Search</span>
+                    <span class="search-kbd">Ctrl K</span>
+                </button>
+                <span id="top-progress-pill" class="progress-pill" title="Modules completed">0/8</span>
+                <button type="button" id="menu-toggle" class="icon-btn mobile-only" aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="mobile-menu">
+                    <span class="hamburger" aria-hidden="true"></span>
+                </button>
             </div>
+        </div>
 
-            <div class="sidebar-footer">
-                <button type="button" id="reset-progress-btn" class="ghost-btn">Reset saved progress</button>
+        <nav id="mobile-menu" class="mobile-menu" aria-label="Mobile navigation" hidden>
+            <button type="button" class="mobile-link" data-view="courses">Courses</button>
+            <button type="button" class="mobile-link" data-view="quiz">Quizzes</button>
+            <button type="button" class="mobile-link" data-view="flashcards">Flashcards</button>
+            <button type="button" class="mobile-link" data-view="reference">Reference</button>
+            <button type="button" class="mobile-link" data-view="setup">VS Code Setup</button>
+            <div class="mobile-menu-sep"></div>
+            <button type="button" id="mobile-search-btn" class="mobile-link">Search concepts…</button>
+            <button type="button" id="mobile-reset-btn" class="mobile-link mobile-link-muted">Reset saved progress</button>
+        </nav>
+    </header>
+
+    <div id="search-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="search-modal-title">
+        <div class="search-modal">
+            <h2 id="search-modal-title" class="sr-only">Search DualTrack CS</h2>
+            <div class="search-modal-head">
+                <svg class="icon-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8"></circle>
+                    <path d="m21 21-4.3-4.3"></path>
+                </svg>
+                <input id="global-search" type="search" placeholder="Search lessons, comparisons, quizzes, flashcards…" autocomplete="off">
+                <button type="button" id="close-search-btn" class="btn btn-small">Esc</button>
             </div>
-        </aside>
-
-        <main id="app-stage" class="app-stage" tabindex="-1"></main>
+            <div id="search-results" class="search-results">
+                <div class="search-empty">Type at least 2 characters — try <strong>RAII</strong>, <strong>HashMap</strong>, <strong>virtual</strong>, or <strong>BFS</strong>.</div>
+            </div>
+        </div>
     </div>
+
+    <main id="app-stage" class="app-stage" tabindex="-1"></main>
 
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
